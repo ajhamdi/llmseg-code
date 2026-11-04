@@ -18,7 +18,7 @@ from scipy.interpolate import BSpline
 from scipy.spatial import cKDTree
 from skimage import morphology
 
-from llm import log
+from .llm import log
 
 # Rasterization: samples per cubic loop = clamp(round(2 * (box_w + box_h)), 64, 2000).
 SPLINE_SAMPLE_BOX_PCT = 200.0

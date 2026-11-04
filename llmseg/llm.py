@@ -1,4 +1,4 @@
-"""Vision calls (four providers), tolerant JSON parsing, per-backend coordinate conventions.
+"""Vision calls (five providers), tolerant JSON parsing, per-backend coordinate conventions.
 
 One call shape for every stage: one text prompt + one image in, reply text out.
 The provider underneath is picked by ``resolve_provider``:
@@ -8,7 +8,11 @@ The provider underneath is picked by ``resolve_provider``:
     anthropic    ANTHROPIC_API_KEY                  claude-sonnet-5-5
     openai       OPENAI_API_KEY                     gpt-5.6-terra
     openrouter   OPENROUTER_API_KEY                 google/gemini-3.8-flash
+    local        (none; LLMSEG_API_KEY if needed)   Qwen/Qwen3-VL-8B-Instruct
 
+``local`` is any OpenAI-compatible server (vLLM, SGLang, Ollama, LM Studio,
+llama.cpp) at ``--base-url`` / ``LLMSEG_BASE_URL`` (default http://localhost:8000/v1).
+It is never inferred from a model name: pass ``--provider local`` or ``--base-url``.
 ``--provider auto`` (the default) infers it from the model name: a slug with a
 ``/`` goes to OpenRouter, ``gemini-*`` / ``gemma-*`` to the Gemini API,
 ``claude-*`` to Anthropic, ``gpt-*`` / ``o<digit>*`` to OpenAI. With no
@@ -39,6 +43,7 @@ import os
 import random
 import re
 import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FuturesTimeout
@@ -47,17 +52,18 @@ from pathlib import Path
 try:  # optional: read API keys from a .env file next to this module or in the CWD
     from dotenv import load_dotenv
 
-    load_dotenv(Path(__file__).resolve().parent / ".env")
+    load_dotenv(Path(__file__).resolve().parent.parent / ".env")
     load_dotenv()
 except ImportError:
     pass
 
-PROVIDERS = ("gemini", "anthropic", "openai", "openrouter")
+PROVIDERS = ("gemini", "anthropic", "openai", "openrouter", "local")
 KEY_ENV = {
     "gemini": ("GEMINI_API_KEY", "GOOGLE_API_KEY"),
     "anthropic": ("ANTHROPIC_API_KEY",),
     "openai": ("OPENAI_API_KEY",),
     "openrouter": ("OPENROUTER_API_KEY",),
+    "local": ("LLMSEG_API_KEY",),   # optional: most local servers accept any key
 }
 # Default model per provider, used when --model is omitted. The paper's main
 # results use Gemini-3.7-Flash; pass --model gemini-3.7-flash to match them.
@@ -70,6 +76,12 @@ DEFAULT_MODELS = {
 # Order in which an unset --model looks for a usable key.
 DEFAULT_PROVIDER_ORDER = ("gemini", "openrouter", "openai", "anthropic")
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
+LOCAL_BASE_URL = "http://localhost:8000/v1"   # vLLM / SGLang default; Ollama is :11434/v1
+# Small open models can fall into degenerate repetition (an endless arithmetic run of
+# control points). Qwen recommends presence_penalty=1.5 for Qwen3-VL, and a token cap
+# makes a runaway reply fail fast instead of filling the whole context.
+LOCAL_PRESENCE_PENALTY = float(os.getenv("LLMSEG_LOCAL_PRESENCE_PENALTY", "1.5"))
+LOCAL_MAX_TOKENS = int(os.getenv("LLMSEG_LOCAL_MAX_TOKENS", "6000"))
 
 DEFAULT_TIMEOUT = 400  # seconds per vision call
 MAX_RETRIES = 5
@@ -79,6 +91,8 @@ NORMALIZED_GRID = 1000.0
 
 _provider_override: str | None = None
 _timeout = DEFAULT_TIMEOUT
+_base_url: str | None = None
+_key_overrides: dict = {}
 
 
 def log(msg: str) -> None:
@@ -89,10 +103,35 @@ def log(msg: str) -> None:
 # Provider selection                                                          #
 # --------------------------------------------------------------------------- #
 def api_key(provider: str) -> str | None:
+    if _key_overrides.get(provider):
+        return _key_overrides[provider]
     for name in KEY_ENV[provider]:
         if os.getenv(name):
             return os.getenv(name)
+    if provider == "local":   # a local server needs no key; the OpenAI client needs a string
+        return "EMPTY"
     return None
+
+
+def local_base_url() -> str:
+    return (_base_url or os.getenv("LLMSEG_BASE_URL") or LOCAL_BASE_URL).rstrip("/")
+
+
+def local_default_model() -> str:
+    """The first model a local OpenAI-compatible server lists (GET /models)."""
+    import urllib.request
+
+    url = f"{local_base_url()}/models"
+    try:
+        req = urllib.request.Request(url, headers={"Authorization": f"Bearer {api_key('local')}"})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            models = json.load(r).get("data") or []
+    except Exception as exc:  # noqa: BLE001
+        raise RuntimeError(f"no --model given and the local server at {local_base_url()} "
+                           f"did not answer GET /models ({exc})") from exc
+    if not models:
+        raise RuntimeError(f"the local server at {local_base_url()} serves no model")
+    return str(models[0]["id"])
 
 
 def infer_provider(model: str) -> str:
@@ -113,6 +152,8 @@ def resolve_model(model: str | None, provider: str = "auto") -> tuple[str, str]:
     """(model, provider) after applying defaults. Raises if no API key is available."""
     if provider not in ("auto", *PROVIDERS):
         raise ValueError(f"unknown provider {provider!r}; choose from auto, {', '.join(PROVIDERS)}")
+    if provider == "local":
+        return (model or local_default_model()), "local"
     if not model:
         candidates = DEFAULT_PROVIDER_ORDER if provider == "auto" else (provider,)
         for p in candidates:
@@ -130,16 +171,52 @@ def resolve_model(model: str | None, provider: str = "auto") -> tuple[str, str]:
     return model, p
 
 
-def configure(provider: str = "auto", timeout: float | None = None) -> None:
-    """Process-wide call settings (set once by the command line entry point)."""
-    global _provider_override, _timeout
+def configure(provider: str = "auto", timeout: float | None = None,
+              base_url: str | None = None, api_keys: dict | None = None) -> None:
+    """Process-wide call settings (set by the command line / Python API entry point).
+
+    ``base_url`` points the ``local`` provider at an OpenAI-compatible server;
+    ``api_keys`` ({provider: key}) takes precedence over the environment.
+    """
+    global _provider_override, _timeout, _base_url, _key_overrides
     _provider_override = None if provider in (None, "auto") else provider
     if timeout:
         _timeout = float(timeout)
+    if base_url is not None:
+        _base_url = base_url or None
+    if api_keys is not None:
+        _key_overrides = {k: v for k, v in api_keys.items() if v}
 
 
 def provider_for(model: str) -> str:
     return _provider_override or infer_provider(model)
+
+
+# --------------------------------------------------------------------------- #
+# Usage accounting (tokens and wall time per call)                            #
+# --------------------------------------------------------------------------- #
+_usage_lock = threading.Lock()
+_usage: list = []
+_call_usage = threading.local()   # set by the provider call in its worker thread
+
+
+def _note_tokens(input_tokens, output_tokens) -> None:
+    _call_usage.tokens = (int(input_tokens or 0), int(output_tokens or 0))
+
+
+def usage_reset() -> None:
+    with _usage_lock:
+        _usage.clear()
+
+
+def usage_summary() -> dict:
+    """Totals over every call since the last ``usage_reset``."""
+    with _usage_lock:
+        calls = list(_usage)
+    return {"calls": len(calls),
+            "input_tokens": sum(c["input_tokens"] for c in calls),
+            "output_tokens": sum(c["output_tokens"] for c in calls),
+            "seconds": round(sum(c["seconds"] for c in calls), 1)}
 
 
 # --------------------------------------------------------------------------- #
@@ -162,6 +239,11 @@ def _call_gemini(model: str, prompt: str, image_path: Path, timeout: float) -> s
                           http_options=types.HttpOptions(timeout=int(timeout * 1000)))
     response = client.models.generate_content(
         model=model, contents=[types.Part.from_bytes(data=data, mime_type=mime), prompt])
+    meta = getattr(response, "usage_metadata", None)
+    if meta is not None:
+        _note_tokens(getattr(meta, "prompt_token_count", 0),
+                     (getattr(meta, "candidates_token_count", 0) or 0)
+                     + (getattr(meta, "thoughts_token_count", 0) or 0))
     return str(getattr(response, "text", "") or "").strip()
 
 
@@ -197,6 +279,8 @@ def _call_anthropic(model: str, prompt: str, image_path: Path, timeout: float) -
     with client.messages.stream(model=model, max_tokens=MAX_OUTPUT_TOKENS,
                                 messages=[{"role": "user", "content": content}]) as stream:
         message = stream.get_final_message()
+    if getattr(message, "usage", None) is not None:
+        _note_tokens(message.usage.input_tokens, message.usage.output_tokens)
     return "".join(b.text for b in message.content if getattr(b, "type", "") == "text").strip()
 
 
@@ -211,12 +295,20 @@ def _call_openai_compatible(provider: str, model: str, prompt: str, image_path: 
         client = OpenAI(api_key=api_key("openrouter"), base_url=OPENROUTER_BASE_URL,
                         timeout=timeout, max_retries=0)
         model = model.removeprefix("openrouter/")
+    elif provider == "local":
+        client = OpenAI(api_key=api_key("local"), base_url=local_base_url(),
+                        timeout=timeout, max_retries=0)
     else:
         client = OpenAI(api_key=api_key("openai"), timeout=timeout, max_retries=0)
+    extra = {}
+    if provider == "local":
+        extra = {"max_tokens": LOCAL_MAX_TOKENS, "presence_penalty": LOCAL_PRESENCE_PENALTY}
     response = client.chat.completions.create(model=model, messages=[{"role": "user", "content": [
-        {"type": "text", "text": prompt}, {"type": "image_url", "image_url": {"url": url}}]}])
+        {"type": "text", "text": prompt}, {"type": "image_url", "image_url": {"url": url}}]}], **extra)
     if not response or not getattr(response, "choices", None):
         return ""
+    if getattr(response, "usage", None) is not None:
+        _note_tokens(response.usage.prompt_tokens, response.usage.completion_tokens)
     content = response.choices[0].message.content
     if isinstance(content, list):
         content = "\n".join(
@@ -259,14 +351,23 @@ def query(prompt: str, image_path, model: str, what: str, timeout: float | None 
         raise RuntimeError(f"image not found for vision call: {path}")
     provider = provider_for(model)
     log(f"[llm:{provider}:{model}] requesting {what} (timeout {timeout:.0f}s) ...")
+
+    def measured():
+        _call_usage.tokens = (0, 0)
+        return _complete(provider, model, prompt, path.resolve(), timeout), _call_usage.tokens
+
     pool = ThreadPoolExecutor(max_workers=1)
-    fut = pool.submit(_complete, provider, model, prompt, path.resolve(), timeout)
+    fut = pool.submit(measured)
+    t0 = time.time()
     try:
-        text = fut.result(timeout=timeout)
+        text, (n_in, n_out) = fut.result(timeout=timeout)
     except FuturesTimeout as exc:
         raise TimeoutError(f"{model} exceeded {timeout:.0f}s") from exc
     finally:
         pool.shutdown(wait=False, cancel_futures=True)
+    with _usage_lock:
+        _usage.append({"what": what, "input_tokens": n_in, "output_tokens": n_out,
+                       "seconds": time.time() - t0})
     if not text:
         raise RuntimeError(f"model '{model}' returned an empty response")
     return text

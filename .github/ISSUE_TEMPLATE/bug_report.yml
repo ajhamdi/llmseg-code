@@ -1,0 +1,37 @@
+name: Bug report
+description: Something crashed or produced a clearly wrong result
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you ran, what you expected, what you got.
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: Command or code
+      render: shell
+      placeholder: python pipeline.py photo.jpg "the cat" --model gemini-3.8-flash
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Model and provider
+      placeholder: gemini-3.8-flash via the Gemini API / Qwen3-VL-8B on vLLM
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: The stderr output, or the run's JSON records (detect.json, seg.json, recseg.json). Remove any API key.
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: llmseg version and Python version
+      placeholder: llmseg 1.1.0, Python 3.12

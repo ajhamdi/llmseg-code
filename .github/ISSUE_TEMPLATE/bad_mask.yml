@@ -1,0 +1,23 @@
+name: Bad segmentation
+description: The pipeline ran but the mask is wrong (these help us improve the prompts)
+labels: [quality]
+body:
+  - type: textarea
+    id: example
+    attributes:
+      label: Image, query and result
+      description: Attach the input image (if you can share it), the query, and the final overlay (recseg.png).
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Model and options
+      placeholder: gemini-3.8-flash, --iterations 8
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: What is wrong
+      placeholder: missed the tail / leaked into the background / wrong instance / found nothing

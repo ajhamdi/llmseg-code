@@ -27,7 +27,7 @@ want() { [[ " $ONLY " == *" $1 "* ]]; }
 COMMON=(--parallel "$PAR" --iterations 8)
 [ -n "${MODEL:-}" ] && COMMON+=(--model "$MODEL")
 SHUF=(--shuffle --seed 0)
-MODEL_DIR="${MODEL:-$("$PY" -c 'import llm; print(llm.resolve_model(None)[0])')}"
+MODEL_DIR="${MODEL:-$("$PY" -c 'from llmseg import llm; print(llm.resolve_model(None)[0])')}"
 
 if want reasonseg; then
   "$PY" evals/run_reasonseg.py "${COMMON[@]}" --split val

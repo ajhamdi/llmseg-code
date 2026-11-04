@@ -1,0 +1,20 @@
+cff-version: 1.2.0
+message: "If you use LLMSeg, please cite the paper."
+title: "LLMSeg: Training-Free Text-Prompted Image Segmentation with B-Splines"
+authors:
+  - family-names: Hamdi
+    given-names: Abdullah
+    affiliation: King Abdullah University of Science and Technology (KAUST)
+repository-code: "https://github.com/ajhamdi/llmseg-code"
+url: "https://abdullahamdi.com/llmseg"
+license: MIT
+version: 1.1.0
+preferred-citation:
+  type: article
+  title: "LLMSeg: Training-Free Text-Prompted Image Segmentation with B-Splines"
+  authors:
+    - family-names: Hamdi
+      given-names: Abdullah
+  year: 2026
+  journal: "arXiv preprint arXiv:2610.29409"
+  url: "https://arxiv.org/abs/2610.29409"

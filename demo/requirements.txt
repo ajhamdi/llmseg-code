@@ -1,0 +1,2 @@
+# Hugging Face Space requirements (the Space runs demo/app.py as app.py)
+llmseg[demo] @ git+https://github.com/ajhamdi/llmseg-code

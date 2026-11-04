@@ -1,7 +1,11 @@
+[build-system]
+requires = ["hatchling>=1.24"]
+build-backend = "hatchling.build"
+
 [project]
 name = "llmseg"
-version = "1.0.0"
-description = "Training-free text-prompted image segmentation with a multimodal LLM and B-splines"
+version = "1.1.0"
+description = "Training-free text-prompted image segmentation with any multimodal LLM and B-splines"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
@@ -16,6 +20,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+demo = ["gradio>=5.0"]
+mcp = ["mcp>=1.2"]
 evals = [
     "pyarrow>=15.0",
     "pycocotools>=2.0.8",
@@ -25,6 +31,10 @@ download-roboflow = [
     "roboflow>=1.1",
     "rf100vl>=1.0",
 ]
+dev = ["pytest>=8.0"]
 
-[tool.uv]
-package = false
+[tool.hatch.build.targets.wheel]
+packages = ["llmseg"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

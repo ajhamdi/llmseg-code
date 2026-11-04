@@ -7,4 +7,4 @@ python-dotenv>=1.0
 # provider SDKs (only the one you use has to be importable)
 google-genai>=1.0        # Gemini API      (GEMINI_API_KEY)
 anthropic>=0.40          # Anthropic API   (ANTHROPIC_API_KEY)
-openai>=1.50             # OpenAI API and OpenRouter (OPENAI_API_KEY / OPENROUTER_API_KEY)
+openai>=1.50             # OpenAI API, OpenRouter and local servers (vLLM, Ollama, ...)

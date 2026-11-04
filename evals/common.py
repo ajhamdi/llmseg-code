@@ -43,7 +43,7 @@ RESULTS = Path(os.getenv("LLMSEG_RESULTS", REPO / "results")).expanduser()
 
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
-import llm  # noqa: E402  (provider resolution only; the pipeline itself runs as a subprocess)
+from llmseg import llm  # noqa: E402  (provider resolution only; the pipeline itself runs as a subprocess)
 
 DEFAULT_ITERATIONS = 8      # T of the paper's main results
 DEFAULT_TIMEOUT = 400       # seconds per vision call
@@ -56,7 +56,7 @@ def add_common_args(ap: argparse.ArgumentParser) -> argparse.ArgumentParser:
     ap.add_argument("--model", default=None,
                     help="vision model (default: the default model of the first provider with a key set)")
     ap.add_argument("--provider", default="auto", choices=("auto", *llm.PROVIDERS),
-                    help="API to call; auto infers it from --model (see llm.py)")
+                    help="API to call; auto infers it from --model (see llmseg/llm.py)")
     ap.add_argument("--iterations", type=int, default=DEFAULT_ITERATIONS,
                     help=f"refinement passes T (default {DEFAULT_ITERATIONS}); 0 scores the stage-2 mask")
     ap.add_argument("--topology", action="store_true",

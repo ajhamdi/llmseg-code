@@ -15,10 +15,10 @@ sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(REPO / "evals"))
 
 import common as C  # noqa: E402
-import geometry as G  # noqa: E402
 import gtmask  # noqa: E402
-import llm  # noqa: E402
-import pipeline  # noqa: E402
+from llmseg import geometry as G  # noqa: E402
+from llmseg import llm  # noqa: E402
+from llmseg import pipeline  # noqa: E402
 
 
 def test_provider_inference():
@@ -195,6 +195,78 @@ def test_harness_forwards_switches():
     assert C.pipeline_flags(args) == ["--topology", "--no-postprocess"]
     assert C.config_tag(args) == "it12__topo__nopost"
     assert C.config_tag(ap.parse_args([])) == ""
+
+
+def test_local_provider():
+    try:
+        llm.configure(provider="local", base_url="http://127.0.0.1:9/v1")
+        assert llm.local_base_url() == "http://127.0.0.1:9/v1"
+        assert llm.api_key("local") == "EMPTY"          # no key needed
+        assert llm.resolve_model("Qwen/Qwen3-VL-8B-Instruct", "local") == ("Qwen/Qwen3-VL-8B-Instruct", "local")
+        assert llm.provider_for("Qwen/Qwen3-VL-8B-Instruct") == "local"   # the slash does not mean OpenRouter
+        assert llm.is_normalized_grid_model("Qwen/Qwen3-VL-8B-Instruct")
+        try:
+            llm.resolve_model(None, "local")             # nothing listens on port 9
+            raise AssertionError("expected an unreachable-server error")
+        except RuntimeError as e:
+            assert "GET /models" in str(e)
+    finally:
+        llm.configure(provider="auto", base_url="")
+
+
+def test_exports_roundtrip():
+    from PIL import Image, ImageDraw
+    from llmseg import export as X
+    img = Image.new("L", (120, 90), 0)
+    d = ImageDraw.Draw(img)
+    d.ellipse([10, 10, 80, 70], fill=255)
+    d.ellipse([30, 30, 50, 50], fill=0)                  # a hole
+    mask = np.array(img) > 0
+    rings = X.mask_to_polygons(mask, tolerance=0.5)
+    assert len(rings) == 2, "outer boundary + hole"
+    back = Image.new("L", (120, 90), 0)                  # even-odd refill reproduces the mask
+    for ring in rings:
+        layer = Image.new("L", (120, 90), 0)
+        ImageDraw.Draw(layer).polygon([tuple(p) for p in ring], fill=255)
+        back = Image.fromarray(np.array(back) ^ np.array(layer))
+    assert C.iou(np.array(back) > 0, mask)[2] > 0.95
+    inst = [{"id": 0, "label": "donut", "confidence": 0.8, "box": [10, 10, 80, 70], "mask": mask}]
+    svg = X.to_svg(inst, 120, 90)
+    assert svg.startswith("<svg") and 'fill-rule="evenodd"' in svg and "donut" in svg
+    coco = X.to_coco(inst, 120, 90)
+    ann = coco["annotations"][0]
+    assert coco["categories"] == [{"id": 1, "name": "donut"}] and ann["area"] == int(mask.sum())
+    assert (G.rle_to_mask(ann["rle"]) == mask).all() and len(ann["segmentation"]) == 2
+
+
+def test_python_api_and_cli(tmp_path=None):
+    import tempfile
+    from PIL import Image
+    import llmseg
+    tmp = Path(tmp_path or tempfile.mkdtemp())
+    real = llm._complete
+    llm._complete = lambda provider, model, prompt, path, timeout: _fake_model(prompt)
+    try:
+        arr = np.full((200, 200, 3), 128, np.uint8)
+        res = llmseg.segment(arr, "the cat", "claude-sonnet-5-5", api_key="x",
+                             iterations=2, out_dir=tmp / "api")
+        assert len(res.instances) == 1 and res.instances[0].label == "cat"
+        assert res.mask.shape == (200, 200) and res.mask.any()
+        assert res.usage["calls"] == 2 + 2 * 2, res.usage   # detect + segment + 2 x (3a + 3b)
+        assert len(res.steps()) == 3 and res.overlay().size == (200, 200)
+        assert res.polygons()["instances"][0]["polygons"]
+        img = tmp / "img.png"
+        Image.fromarray(arr).save(img)
+        out = tmp / "cli"
+        llm.configure(api_keys={"anthropic": "x"})
+        assert pipeline.main([str(img), "the cat", "--model", "claude-sonnet-5-5",
+                              "--fast", "--export", "svg,polygons,coco", "--out-dir", str(out)]) == 0
+        assert json.loads((out / "recseg.json").read_text())["config"]["iterations"] == 2
+        for f in ("mask.svg", "polygons.json", "coco.json"):
+            assert (out / f).exists(), f
+    finally:
+        llm._complete = real
+        llm.configure(provider="auto", api_keys={})
 
 
 if __name__ == "__main__":
