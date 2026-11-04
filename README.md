@@ -10,7 +10,6 @@ King Abdullah University of Science and Technology (KAUST)
 [![Paper](https://img.shields.io/badge/arXiv-2610.29409-b31b1b.svg)](https://arxiv.org/abs/2610.29409)
 [![Papers with Code: SOTA on ReasonSeg](https://paperswithcode.co/api/v1/papers/2610.29409/leaderboard-badge.svg?eval=46477&live=1)](https://paperswithcode.co/api/v1/papers/2610.29409/leaderboard-badge-link?eval=46477)
 [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/ajhamdi/llmseg-code/blob/main/notebooks/quickstart.ipynb)
-[![Hugging Face Space](https://img.shields.io/badge/%F0%9F%A4%97%20Space-demo-yellow.svg)](https://huggingface.co/spaces/ajhamdi/llmseg)
 <br>
 [![tests](https://github.com/ajhamdi/llmseg-code/actions/workflows/tests.yml/badge.svg)](https://github.com/ajhamdi/llmseg-code/actions/workflows/tests.yml)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue.svg)](#installation)
@@ -48,11 +47,10 @@ confinement, rasterization, mask composition, stopping) is deterministic code.
 
 | | |
 |---|---|
-| **In your browser** | [Hugging Face Space](https://huggingface.co/spaces/ajhamdi/llmseg): upload an image, type a query, bring your own key |
 | **In a notebook** | [Colab quickstart](https://colab.research.google.com/github/ajhamdi/llmseg-code/blob/main/notebooks/quickstart.ipynb): free Gemini key, three cells |
 | **On your machine** | `pip install "llmseg @ git+https://github.com/ajhamdi/llmseg-code"`, then `python -m llmseg photo.jpg "the cat"` |
 
-A free Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey) is enough for all three.
+A free Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey) is enough for both.
 
 ## Examples
 
@@ -127,17 +125,6 @@ LLMSeg with Gemini-3.7-Flash (T = 8 refinement passes) vs SAM 3 on the same item
 need pixel-tight boundaries on common categories at high throughput: it is a dedicated mask
 decoder that answers in one GPU forward pass, while LLMSeg makes several LLM calls per image. They also
 combine well: LLMSeg's boxes and labels can seed any box-prompted segmenter.
-
-## How it works
-
-<img src="assets/pipeline.png" width="100%">
-
-1. **Detect.** The LLM returns one box per matching instance, with a short description of its shape.
-2. **Segment.** In one call, the LLM traces every instance as closed B-splines; code rasterizes
-   them, clamped to each instance's box so nothing can leak outside it.
-3. **Refine.** The LLM looks at the rendered overlay, marks regions to add or remove with small
-   focus boxes, and traces a patch inside each one. A soft lock stops pixels from flipping back
-   and forth, and the loop stops early once the mask stops changing.
 
 ## Installation
 
@@ -300,7 +287,7 @@ python demo/app.py                  # http://localhost:7860
 
 Upload an image, pick a provider (or a local server), paste a key (used for that request only,
 never stored) and get the overlay, every refinement pass, and the PNG / SVG / polygon / COCO
-downloads. `demo/` is also a ready-to-deploy Hugging Face Space; see [demo/README.md](demo/README.md).
+downloads.
 
 ## Cost and speed
 
